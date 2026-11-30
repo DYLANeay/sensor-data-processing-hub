@@ -47,7 +47,7 @@ Setting values are written **as text**: `"factor": "1.8"`, not `1.8`. Type names
 | Source | `random` | `sensorId`, `sensorType`, `unit`, `minValue`, `maxValue`, `count` |
 | Transformation | `unitConverter` | `sensorType`, `fromUnit`, `toUnit`, `factor`, `offset` (optional, default 0): `new = value × factor + offset` |
 | Transformation | `movingAverage` | `windowSize` (average of the last N values per sensor and type) |
-| Transformation | `threshold` | `sensorType`, `warningThreshold`, `criticalThreshold` (alert above each) |
+| Transformation | `threshold` | `sensorType`, `warningThreshold`, `criticalThreshold` (alert above each; can be changed while the hub runs, see below) |
 | Sink | `console` | none |
 | Sink | `logFile` | `path` |
 | Sink | `discord` | `webhookUrl` |
@@ -55,6 +55,14 @@ Setting values are written **as text**: `"factor": "1.8"`, not `1.8`. Type names
 `sensorType` is one of `Temperature`, `CO2`, `Humidity`. The `discord` sink is a mock: it prints the request it would send instead of doing a real HTTP call.
 
 **Order matters:** thresholds are compared to the value at that point of the chain. In the default config the temperature is converted to Fahrenheit first, so its thresholds are in °F (80.6 °F = 27 °C).
+
+### Changing thresholds while the hub runs
+
+Edit `warningThreshold` / `criticalThreshold` in the `config.json` the hub was started with and save: the next reading uses the new values, no restart needed. The alert text shows the threshold in use (`... is above warning ...`).
+
+- Only the **values** are live. Adding or removing a `threshold` entry, changing its `sensorType` or reordering the entries needs a restart; so does any other setting (sources, conversions, smoothing, `delayMs`).
+- A bad edit (broken JSON, `"abc"` instead of a number, warning above critical) changes nothing: the hub keeps all its current thresholds. Fix the file and save again.
+- Each reload is reported on the error output: `Thresholds reloaded: CO2 warning 1000 -> 500, critical 1200 -> 600.` or `Thresholds not reloaded: <reason> Keeping the current thresholds.` The dashboard redraws over it quickly; to keep the messages, run with `2> reload.txt`.
 
 ### Examples of changes that need no code
 
@@ -73,7 +81,7 @@ Sources are read **round-robin**: one reading from each source in turn, so every
 | `SensorHub.Ingestion` | `ISensorSource`, `CsvSensorSource`, `RandomSensorSource` |
 | `SensorHub.Processing` | `ITransformation`, `UnitConverter`, `MovingAverageSmoother`, `ThresholdAlerter`, `TransformationChain` |
 | `SensorHub.Output` | `IOutputSink`, `ConsoleDashboardSink`, `LogFileSink` |
-| `SensorHub.Configuration` | `ConfigLoader`, `HubConfig`, `ComponentConfig`, `SourceFactory`, `TransformationFactory`, `SinkFactory` |
+| `SensorHub.Configuration` | `ConfigLoader`, `HubConfig`, `ComponentConfig`, `SourceFactory`, `TransformationFactory`, `SinkFactory`, `ThresholdReloader` (applies saved threshold values while the hub runs) |
 | `SensorHub.Application` | `Program` (entry point), `Hub` (processing loop) |
 
 `Hub` only knows the interfaces (`ISensorSource`, `ITransformation`, `IOutputSink`); the factories are the only place where concrete classes are named. Adding a new source or sink means one new class and one line in its factory. The architecture is documented in `../documentation/` and the UML model in `../uml/`.

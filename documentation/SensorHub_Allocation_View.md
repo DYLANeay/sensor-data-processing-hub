@@ -65,7 +65,7 @@ Because a project can only use the types of the projects it references, a forbid
 | Presentation laptop | Node «device» | Any machine with the .NET 8 SDK (Windows, Linux or macOS) |
 | .NET 8 runtime | Execution environment | Installed with the SDK. Runs the hub as one process |
 | `SensorHub.Application.dll` and the five module assemblies | Artifacts «assembly» | The build output. The entry assembly manifests the `SensorHub` process of the C&C view |
-| `config.json` | Artifact | Read once at startup. Its folder is the working folder of the hub |
+| `config.json` | Artifact | Read at startup, and read again each time it is saved (threshold values only). Its folder is the working folder of the hub |
 | `data/room-a.csv` | Artifact | Input data of the CSV source, in `data/` next to `config.json` |
 | `hub.log` | Artifact | Written by the log sink, next to `config.json` (path set in `config.json`) |
 | Terminal | (not drawn) | The console dashboard is shown in the terminal where the hub is started, on the same laptop. It is the `Console` of the C&C view |
@@ -87,7 +87,8 @@ The response measure of a change is what has to be edited, recompiled and redepl
 
 | Change | Edited | Assemblies recompiled | Redeployed |
 |---|---|---|---|
-| Change the chain order, a conversion, a threshold, a window size or the delay | `config.json` (or another file passed as argument) | none | nothing, restart the hub |
+| Change a warning or critical threshold | `config.json` (the file the hub was started with) | none | nothing, no restart: applied on the next reading after the file is saved |
+| Change the chain order, a conversion, a window size or the delay, or add or remove a threshold rule | `config.json` (or another file passed as argument) | none | nothing, restart the hub |
 | Use another input file | a CSV file and `config.json` | none | the CSV file, placed in `data/` |
 | Add a transformation (e.g. a median filter) | one class in Processing, one entry in `TransformationFactory`, `config.json` | Processing, Configuration, Application | the build output |
 | Add a source (e.g. a socket feed) | one class in Ingestion, one entry in `SourceFactory`, `config.json` | Ingestion, Configuration, Application | the build output |
@@ -96,7 +97,7 @@ The response measure of a change is what has to be edited, recompiled and redepl
 
 What the table shows:
 
-- **The most frequent changes need no compilation.** Conversions, thresholds and the chain are in `config.json`, a file next to the binaries, not compiled into them. Editing `code/config.json` in the source tree only needs a build to copy it, or the file can be passed directly as argument.
+- **The most frequent changes need no compilation.** Conversions, thresholds and the chain are in `config.json`, a file next to the binaries, not compiled into them. Threshold values do not even need a restart. Editing `code/config.json` in the source tree only needs a build to copy it, or the file can be passed directly as argument.
 - **A new source, transformation or sink never touches the other two kinds.** Adding a sink does not rebuild `SensorHub.Ingestion.dll` or `SensorHub.Processing.dll`, because neither references `SensorHub.Output`.
 - **Core is the expensive one.** It is referenced by every project, so the module view keeps it to plain data types that should rarely change.
 
@@ -107,6 +108,7 @@ What the table shows:
 | One project and one assembly per module | Encapsulate | The assembly boundary makes the interface of a module explicit: other modules see only its `public` types, helpers can stay `internal`. A change inside a module is compiled into one assembly |
 | Project references = uses view | Restrict dependencies | The compiler rejects a forbidden dependency, so the module structure cannot erode silently |
 | `config.json` and data files outside the binaries | Defer binding (configuration-time binding) | The chain, the conversions, the thresholds and the input change by editing files, without rebuilding or redeploying |
+| `config.json` watched while the hub runs, threshold values reloaded | Defer binding (runtime binding) | The most tuned setting changes without stopping the demo; the file stays the single place where thresholds are written |
 | Path of `config.json` given as a program argument | Defer binding (startup-time binding) | Several configurations can be kept side by side and chosen at launch, for example one per demo |
 | Relative paths resolved against the folder of `config.json` | - | A configuration and its data files form one self-contained folder: the hub finds them whatever folder it is started from, which avoids "file not found" during the demo |
 | One machine, one process | Simplicity | Nothing to install or connect for the demo. The single node keeps the deployment trivial |

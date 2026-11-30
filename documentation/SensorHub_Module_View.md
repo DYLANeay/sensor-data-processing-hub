@@ -46,7 +46,7 @@ The system is implemented in **C#**. Each module is a package in the UML model a
 - `ITransformation` (interface): contract for one transformation step.
 - `UnitConverter`: converts units (for example Celsius to Fahrenheit), with the conversion defined in the config file.
 - `MovingAverageSmoother`: smooths noisy values with a moving average.
-- `ThresholdAlerter`: raises an `Alert` when a value crosses a configured threshold.
+- `ThresholdAlerter`: raises an `Alert` when a value crosses a configured threshold. Its two thresholds can be replaced while the hub runs.
 - `TransformationChain`: runs the configured transformations in order.
 
 **Notes:** Each transformation is independent. A new transformation is added by implementing `ITransformation` and naming it in the config file.
@@ -71,6 +71,7 @@ The system is implemented in **C#**. Each module is a package in the UML model a
 - `SourceFactory`: creates `ISensorSource` instances from the config.
 - `TransformationFactory`: creates the `TransformationChain` from the config.
 - `SinkFactory`: creates `IOutputSink` instances from the config.
+- `ThresholdReloader`: watches the config file while the hub runs and copies new threshold values into the running `ThresholdAlerter`s, so a threshold change needs no restart.
 - `ConfigSettings` (internal, static): helper used by the three factories to read typed settings (`GetString`, `GetDouble`, `GetInt`, `GetSensorType`) from a `ComponentConfig` and to build clear error messages.
 
 **Notes:** The factories are the only place where concrete classes are named. Changing the system behavior is done in the config file or by registering a new class in a factory.
@@ -94,6 +95,7 @@ The system is implemented in **C#**. Each module is a package in the UML model a
 | Encapsulate | Interfaces `ISensorSource`, `ITransformation`, `IOutputSink` hide each implementation behind an explicit interface |
 | Use an intermediary | `Hub` sits between sources, chain and sinks, and the factories sit between `Program` and the concrete classes |
 | Defer binding (configuration-time binding) | Transformation chain, conversions and sinks are selected from the config file at startup, not from the code |
+| Defer binding (runtime binding) | `ThresholdReloader` re-reads the threshold values from the config file while the hub runs |
 | Increase semantic coherence | One responsibility per module: ingest, process, output, configure, share data |
 | Restrict dependencies | `Ingestion`, `Processing` and `Output` do not know each other. Only `Application` coordinates them (see the uses view) |
 
@@ -105,13 +107,13 @@ The uses view shows which module uses which. A module A uses a module B if A nee
 
 | From | To | Reason |
 |---|---|---|
-| Application | Configuration | `Program` loads the config and asks it to build the pipeline |
+| Application | Configuration | `Program` loads the config, asks it to build the pipeline and starts the `ThresholdReloader` |
 | Application | Ingestion | `Hub` reads readings through `ISensorSource` |
 | Application | Processing | `Hub` passes readings to the transformation chain |
 | Application | Output | `Hub` sends results to the sinks through `IOutputSink` |
 | Application | Core | `Hub` handles `SensorReading` and `Alert` |
 | Configuration | Ingestion | `SourceFactory` creates the concrete sources |
-| Configuration | Processing | `TransformationFactory` creates the transformations and the chain |
+| Configuration | Processing | `TransformationFactory` creates the transformations and the chain; `ThresholdReloader` updates the thresholds of the running `ThresholdAlerter`s |
 | Configuration | Output | `SinkFactory` creates the concrete sinks |
 | Configuration | Core | `SourceFactory` and `TransformationFactory` turn the sensor type named in the config file into a `SensorType` |
 | Ingestion | Core | Produces `SensorReading` objects |
@@ -155,6 +157,7 @@ If a module changes, the modules that use it may have to change too. This is a m
 | Use an intermediary | `Configuration` (the factories) creates the concrete objects, `Hub` connects them | Sources, transformations and sinks never reference each other |
 | Increase semantic coherence | `Core` holds only shared data, with no behavior | The most used module is also the most stable |
 | Defer binding | `Configuration` decides at runtime which classes are created | Behavior changes with the config file, not with a rebuild |
+| Defer binding (runtime binding) | `ThresholdReloader` (Configuration) pushes new threshold values into the alerters (Processing) | The thresholds are the setting most likely to be tuned while the hub runs. `Processing` does not read files: it only offers `UpdateThresholds`, so the file format stays in `Configuration` |
 
 ## 4. Class view
 
@@ -166,7 +169,7 @@ The class view shows the classes and interfaces inside the modules, with their a
 | Class View - Ingestion | `ISensorSource`, `CsvSensorSource`, `RandomSensorSource` |
 | Class View - Processing | `ITransformation`, `UnitConverter`, `MovingAverageSmoother`, `ThresholdAlerter`, `TransformationChain` |
 | Class View - Output | `IOutputSink`, `ConsoleDashboardSink`, `LogFileSink` (with `SensorReading`, `Alert` and `SensorType` as references) |
-| Class View - Configuration | `Program`, `ConfigLoader`, `HubConfig`, `ComponentConfig` and the three factories (with `SensorType` as reference) |
+| Class View - Configuration | `Program`, `ConfigLoader`, `HubConfig`, `ComponentConfig`, the three factories and `ThresholdReloader` (with `SensorType` and `ThresholdAlerter` as references) |
 | Class View - Core | `SensorReading`, `Alert`, `SensorType`, `AlertSeverity` |
 
 Classes that belong to another module but are used by the module in the diagram (for example `SensorReading` in `Ingestion`) appear as references with a `«use»` dependency. Their details are in their own module's diagram.
@@ -216,10 +219,12 @@ A reading carries its own alerts. This lets every transformation use the same si
 | `ITransformation` | `SensorReading Apply(SensorReading reading)` |
 | `UnitConverter` | `SensorType _sensorType`, `string _fromUnit`, `string _toUnit`, `double _factor`, `double _offset`, `Apply(...)` |
 | `MovingAverageSmoother` | `int _windowSize`, `Dictionary<(string, SensorType), Queue<double>> _windows`, `Apply(...)` |
-| `ThresholdAlerter` | `SensorType _sensorType`, `double _warningThreshold`, `double _criticalThreshold`, `Apply(...)` |
-| `TransformationChain` | `List<ITransformation> _steps` (aggregation role, `0..*`), `void Add(ITransformation step)`, `Apply(...)` |
+| `ThresholdAlerter` | `SensorType _sensorType`, `Limits _limits` (private record holding the warning and critical thresholds together), read-only properties `SensorType`, `WarningThreshold`, `CriticalThreshold`, `void UpdateThresholds(double warningThreshold, double criticalThreshold)`, `Apply(...)` |
+| `TransformationChain` | `List<ITransformation> _steps` (aggregation role, `0..*`), read-only property `IReadOnlyList<ITransformation> Steps`, `void Add(ITransformation step)`, `Apply(...)` |
 
 `TransformationChain` implements `ITransformation` and holds other `ITransformation` objects (Composite pattern). The chain can be used anywhere a single transformation is expected. The multiplicity on the chain side is `0..1`: a step belongs to at most one chain, and the root chain belongs to none (it is held by `Hub`).
+
+`ThresholdAlerter` keeps its two thresholds in one immutable object (`Limits`). `UpdateThresholds` checks the new pair (warning must not be above critical) and replaces the whole object in one step, and `Apply` reads it once per reading. The update comes from another thread (see the C&C view), and this way a reading is checked against either the old pair or the new pair, never a mix, without a lock.
 
 The smoothing windows are keyed by `(SensorId, SensorType)`, not by `SensorId` alone, because one sensor id (for example `room-a`) reports temperature, CO2 and humidity. With the id alone, a CO2 value would be averaged with a temperature. The key also means that a new sensor type or a new room needs no change in the smoother.
 
@@ -246,6 +251,9 @@ The smoothing windows are keyed by `(SensorId, SensorType)`, not by `SensorId` a
 | `TransformationFactory` | `ITransformation Create(ComponentConfig config)`, `TransformationChain CreateChain(List<ComponentConfig> configs)` |
 | `SinkFactory` | `IOutputSink Create(ComponentConfig config)` |
 | `ConfigSettings` (internal) | static `GetString`, `GetDouble`, `GetInt`, `GetSensorType`, `UnknownType`, private static `Error`; used by the three factories |
+| `ThresholdReloader` | `string _configPath`, `List<ThresholdAlerter> _alerters` (association role, `0..*`), `Action<string> _report`, `FileSystemWatcher _watcher`, `Timer _timer`; constructor `ThresholdReloader(configPath, chain, report)`; `void Start()`, `bool Reload()`, `void Dispose()` |
+
+`ThresholdReloader` takes the chain built at startup and keeps its `ThresholdAlerter`s. When the config file is saved, it reads it again with `ConfigLoader` and `TransformationFactory`, so the checks and error messages are the same as at startup. The n-th `threshold` entry of the file goes to the n-th alerter. If the file is invalid, or if rules were added, removed, reordered or given another sensor type, no alerter changes and a message is reported (a restart is needed for those). `Program` passes it the chain, not the alerters, so `Program` still names no concrete class of `Processing`.
 
 `ComponentConfig` is a generic entry (type name and settings), so adding a new source, transformation or sink does not require a new config class. The factories map the type name to the concrete class. They are the only place where the concrete classes of `Ingestion`, `Processing` and `Output` are named, and this is the dependency shown in the uses view.
 
@@ -269,6 +277,7 @@ The smoothing windows are keyed by `(SensorId, SensorType)`, not by `SensorId` a
 | Encapsulate | `Hub` holds `ISensorSource`, `ITransformation` and `IOutputSink`, never a concrete class | A new source, transformation or sink does not change `Hub` |
 | Use an intermediary | The factories are the only classes that name the concrete classes | Adding a class touches its own module and one factory |
 | Defer binding | `ComponentConfig` and the factories create objects from the config file | The chain and the conversions can be changed without a rebuild |
+| Defer binding (runtime binding) | `ThresholdReloader` calls `ThresholdAlerter.UpdateThresholds` when the config file is saved | Threshold values change without a restart, and the smoothing windows and the dashboard history are kept |
 | Increase semantic coherence | One class per responsibility (convert, smooth, alert) | A change to one rule touches one class |
 | Encapsulate | The chain is hidden behind `ITransformation` | The hub does not know how many steps there are or in what order |
 
