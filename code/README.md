@@ -1,6 +1,6 @@
 # Sensor Data Processing Hub
 
-Reads environmental sensor readings (temperature, CO₂, humidity) from several sources, runs them through a configurable chain of transformations, and sends the results to a console dashboard and a log file. Everything is set in `config.json`.
+Reads environmental sensor readings (temperature, CO₂, humidity) from several sources, runs them through a configurable chain of transformations, and sends the results to a console dashboard, a log file and a Discord channel (alerts only). Everything is set in `config.json`.
 
 ```
 sources (CSV file, random generator)
@@ -53,7 +53,7 @@ Setting values are written **as text**: `"factor": "1.8"`, not `1.8`. Type names
 | Sink | `logFile` | `path` |
 | Sink | `discord` | `webhookUrl` |
 
-`sensorType` is one of `Temperature`, `CO2`, `Humidity`. The `discord` sink sends a real POST to the webhook, but the shipped `config.json` carries a placeholder URL; to use a real webhook, copy `config.json` to a local `config.local.json` (gitignored), replace the `webhookUrl` value with your real webhook URL, and run it with `dotnet run --project src/SensorHub.Application -- config.local.json`. Failures (non-2xx, network errors) are reported on the error output and never stop the hub, and Discord caps a webhook at roughly 30 messages per minute, so a run with many alerts will produce `429` warnings that are reported and skipped.
+`sensorType` is one of `Temperature`, `CO2`, `Humidity`. The `discord` sink sends a real POST to the webhook, but the shipped `config.json` carries a placeholder URL; to use a real webhook, copy `config.json` to a local `config.local.json` (gitignored), replace the `webhookUrl` value with your real webhook URL, and run it with `dotnet run --project src/SensorHub.Application -- config.local.json`. Only readings with alerts are posted, one message per alert. Failures (non-2xx, network errors, 5 s timeout) are reported on the error output and never stop the hub. Discord rate-limits webhooks, so a run with many alerts will produce `429` warnings that are reported and skipped.
 
 **Order matters:** thresholds are compared to the value at that point of the chain. In the default config the temperature is converted to Fahrenheit first, so its thresholds are in °F (80.6 °F = 27 °C).
 
@@ -81,11 +81,11 @@ Sources are read **round-robin**: one reading from each source in turn, so every
 | `SensorHub.Core` | Shared data: `SensorReading`, `Alert`, `SensorType`, `AlertSeverity` |
 | `SensorHub.Ingestion` | `ISensorSource`, `CsvSensorSource`, `RandomSensorSource` |
 | `SensorHub.Processing` | `ITransformation`, `UnitConverter`, `MovingAverageSmoother`, `SensorAggregator`, `ThresholdAlerter`, `TransformationChain` |
-| `SensorHub.Output` | `IOutputSink`, `ConsoleDashboardSink`, `LogFileSink` |
+| `SensorHub.Output` | `IOutputSink`, `ConsoleDashboardSink`, `LogFileSink`, `DiscordWebhookSink` (posts each alert to the webhook) |
 | `SensorHub.Configuration` | `ConfigLoader`, `HubConfig`, `ComponentConfig`, `SourceFactory`, `TransformationFactory`, `SinkFactory`, `ThresholdReloader` (applies saved threshold values while the hub runs) |
 | `SensorHub.Application` | `Program` (entry point), `Hub` (processing loop) |
 
-`Hub` only knows the interfaces (`ISensorSource`, `ITransformation`, `IOutputSink`); the factories are the only place where concrete classes are named. Adding a new source or sink means one new class and one line in its factory. The architecture is documented in `../documentation/` and the UML model in `../uml/`.
+`Hub` only knows the interfaces (`ISensorSource`, `ITransformation`, `IOutputSink`); the factories are the only place where concrete classes are named. Adding a source, transformation or sink means one new class, one line in its factory and one entry in `config.json`. The architecture is documented in `../documentation/` and the UML model in `../uml/`.
 
 ## Test data
 
