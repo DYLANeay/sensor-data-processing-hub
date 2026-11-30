@@ -52,7 +52,7 @@ Setting values are written **as text**: `"factor": "1.8"`, not `1.8`. Type names
 | Sink | `logFile` | `path` |
 | Sink | `discord` | `webhookUrl` |
 
-`sensorType` is one of `Temperature`, `CO2`, `Humidity`. The `discord` sink is a mock: it prints the request it would send instead of doing a real HTTP call.
+`sensorType` is one of `Temperature`, `CO2`, `Humidity`. The `discord` sink sends a real POST to the webhook, but the shipped `config.json` carries a placeholder URL; to use a real webhook, copy `config.json` to a local `config.local.json` (gitignored), replace the `webhookUrl` value with your real webhook URL, and run it with `dotnet run --project src/SensorHub.Application -- config.local.json`. Failures (non-2xx, network errors) are reported on the error output and never stop the hub, and Discord caps a webhook at roughly 30 messages per minute, so a run with many alerts will produce `429` warnings that are reported and skipped.
 
 **Order matters:** thresholds are compared to the value at that point of the chain. In the default config the temperature is converted to Fahrenheit first, so its thresholds are in °F (80.6 °F = 27 °C).
 
