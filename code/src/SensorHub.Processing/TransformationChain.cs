@@ -7,6 +7,9 @@ public sealed class TransformationChain : ITransformation
 {
     private readonly List<ITransformation> _steps = [];
 
+    /// <summary>The steps, in the order they run (read-only).</summary>
+    public IReadOnlyList<ITransformation> Steps => _steps.AsReadOnly();
+
     /// <summary>Adds a step at the end of the chain.</summary>
     public void Add(ITransformation step) => _steps.Add(step);
 

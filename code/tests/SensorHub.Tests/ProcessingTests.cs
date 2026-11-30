@@ -138,6 +138,64 @@ public class ProcessingTests
     }
 
     [Fact]
+    public void ThresholdAlerter_ExposesItsRule()
+    {
+        var alerter = new ThresholdAlerter(SensorType.CO2, warningThreshold: 400, criticalThreshold: 1000);
+
+        Assert.Equal(SensorType.CO2, alerter.SensorType);
+        Assert.Equal(400, alerter.WarningThreshold);
+        Assert.Equal(1000, alerter.CriticalThreshold);
+    }
+
+    [Fact]
+    public void ThresholdAlerter_UsesNewThresholdsAfterUpdate()
+    {
+        var alerter = new ThresholdAlerter(SensorType.CO2, warningThreshold: 400, criticalThreshold: 1000);
+        var before = Reading(600, "ppm", SensorType.CO2);
+        alerter.Apply(before);
+        Assert.Equal(AlertSeverity.Warning, Assert.Single(before.Alerts).Severity);
+
+        // Raised above 600: the same value no longer alerts.
+        alerter.UpdateThresholds(warningThreshold: 700, criticalThreshold: 1000);
+        var raised = Reading(600, "ppm", SensorType.CO2);
+        alerter.Apply(raised);
+        Assert.Empty(raised.Alerts);
+
+        // Lowered below 600: now critical, and the message names the new threshold.
+        alerter.UpdateThresholds(warningThreshold: 300, criticalThreshold: 500);
+        var lowered = Reading(600, "ppm", SensorType.CO2);
+        alerter.Apply(lowered);
+        var alert = Assert.Single(lowered.Alerts);
+        Assert.Equal(AlertSeverity.Critical, alert.Severity);
+        Assert.EndsWith("is above critical 500", alert.Message);
+        Assert.Equal(300, alerter.WarningThreshold);
+        Assert.Equal(500, alerter.CriticalThreshold);
+    }
+
+    [Fact]
+    public void ThresholdAlerter_UpdateRejectsWarningAboveCritical_AndKeepsValues()
+    {
+        var alerter = new ThresholdAlerter(SensorType.CO2, warningThreshold: 400, criticalThreshold: 1000);
+
+        Assert.Throws<ArgumentException>(() => alerter.UpdateThresholds(warningThreshold: 900, criticalThreshold: 800));
+
+        Assert.Equal(400, alerter.WarningThreshold);
+        Assert.Equal(1000, alerter.CriticalThreshold);
+    }
+
+    [Fact]
+    public void Chain_ExposesStepsInOrder()
+    {
+        var converter = new UnitConverter(SensorType.Temperature, "C", "F", 1.8, 32);
+        var alerter = new ThresholdAlerter(SensorType.Temperature, warningThreshold: 80, criticalThreshold: 90);
+        var chain = new TransformationChain();
+        chain.Add(converter);
+        chain.Add(alerter);
+
+        Assert.Equal<ITransformation>([converter, alerter], chain.Steps);
+    }
+
+    [Fact]
     public void Chain_RunsStepsInOrderAndCollectsAlerts()
     {
         // Convert to F first, then alert above 80 F: 30 C = 86 F -> Warning.

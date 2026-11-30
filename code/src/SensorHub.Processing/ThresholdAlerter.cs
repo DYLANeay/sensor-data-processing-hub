@@ -7,35 +7,48 @@ namespace SensorHub.Processing;
 /// <c>warningThreshold</c>, or a critical alert above <c>criticalThreshold</c>.
 /// The reading itself passes through unchanged. Thresholds are compared to
 /// the value as it is at this point in the chain, so place this step after
-/// any unit conversion and use thresholds in the converted unit.</summary>
+/// any unit conversion and use thresholds in the converted unit.
+/// The thresholds can be changed while the hub runs (<see cref="UpdateThresholds"/>).</summary>
 public sealed class ThresholdAlerter : ITransformation
 {
+    /// <summary>Both thresholds in one immutable object: an update replaces the
+    /// whole object in one step, so a reading checked on another thread never
+    /// sees the new warning together with the old critical.</summary>
+    private sealed record Limits(double Warning, double Critical);
+
     private readonly SensorType _sensorType;
-    private readonly double _warningThreshold;
-    private readonly double _criticalThreshold;
+    private volatile Limits _limits;
 
     public ThresholdAlerter(SensorType sensorType, double warningThreshold, double criticalThreshold)
     {
-        if (warningThreshold > criticalThreshold)
-            throw new ArgumentException(
-                $"warningThreshold ({warningThreshold}) must not be greater than criticalThreshold ({criticalThreshold}).");
-
         _sensorType = sensorType;
-        _warningThreshold = warningThreshold;
-        _criticalThreshold = criticalThreshold;
+        _limits = CheckedLimits(warningThreshold, criticalThreshold);
     }
+
+    public SensorType SensorType => _sensorType;
+
+    public double WarningThreshold => _limits.Warning;
+
+    public double CriticalThreshold => _limits.Critical;
+
+    /// <summary>Replaces both thresholds; the next reading uses the new values.
+    /// Throws <see cref="ArgumentException"/> and keeps the current values if
+    /// <paramref name="warningThreshold"/> is greater than <paramref name="criticalThreshold"/>.</summary>
+    public void UpdateThresholds(double warningThreshold, double criticalThreshold) =>
+        _limits = CheckedLimits(warningThreshold, criticalThreshold);
 
     public IReadOnlyList<SensorReading> Apply(SensorReading reading)
     {
         if (reading.Type != _sensorType) return [reading];
 
-        if (reading.Value > _criticalThreshold)
+        var limits = _limits; // read once: both values come from the same update
+        if (reading.Value > limits.Critical)
         {
-            reading.Alerts.Add(MakeAlert(AlertSeverity.Critical, _criticalThreshold));
+            reading.Alerts.Add(MakeAlert(AlertSeverity.Critical, limits.Critical));
         }
-        else if (reading.Value > _warningThreshold)
+        else if (reading.Value > limits.Warning)
         {
-            reading.Alerts.Add(MakeAlert(AlertSeverity.Warning, _warningThreshold));
+            reading.Alerts.Add(MakeAlert(AlertSeverity.Warning, limits.Warning));
         }
 
         return [reading];
@@ -52,5 +65,13 @@ public sealed class ThresholdAlerter : ITransformation
                     $"{reading.SensorId} {reading.Type} {reading.Value:0.##} {reading.Unit} is above {level} {threshold:0.##}"),
             };
         }
+    }
+
+    private static Limits CheckedLimits(double warningThreshold, double criticalThreshold)
+    {
+        if (warningThreshold > criticalThreshold)
+            throw new ArgumentException(string.Create(CultureInfo.InvariantCulture,
+                $"warningThreshold ({warningThreshold}) must not be greater than criticalThreshold ({criticalThreshold})."));
+        return new Limits(warningThreshold, criticalThreshold);
     }
 }
