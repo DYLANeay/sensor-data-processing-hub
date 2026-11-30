@@ -17,7 +17,6 @@ sources (CSV file, random generator)
 | `code/` | The C# solution (`SensorHub.sln`), `config.json`, the test data and the data generator |
 | `documentation/` | The four architecture views as Markdown (module, C&C, allocation, mapping) and `explications-uml.pdf` |
 | `uml/` | The Enterprise Architect model (`SensorHub.qea`) and the exported diagrams |
-| `ASSIGNMENT.md` | The assignment |
 
 The architecture report (PDF, LaTeX on Overleaf) lives in a separate repo: [sensor-data-processing-hub-report](https://github.com/DYLANeay/sensor-data-processing-hub-report).
 
