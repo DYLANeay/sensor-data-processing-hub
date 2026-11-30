@@ -16,7 +16,7 @@ public sealed class MovingAverageSmoother : ITransformation
         _windowSize = windowSize;
     }
 
-    public SensorReading Apply(SensorReading reading)
+    public IReadOnlyList<SensorReading> Apply(SensorReading reading)
     {
         var key = (reading.SensorId, reading.Type);
         if (!_windows.TryGetValue(key, out var window))
@@ -26,14 +26,17 @@ public sealed class MovingAverageSmoother : ITransformation
         if (window.Count > _windowSize)
             window.Dequeue();
 
-        return new SensorReading
-        {
-            SensorId = reading.SensorId,
-            Type = reading.Type,
-            Value = window.Average(),
-            Unit = reading.Unit,
-            Timestamp = reading.Timestamp,
-            Alerts = reading.Alerts,
-        };
+        return
+        [
+            new SensorReading
+            {
+                SensorId = reading.SensorId,
+                Type = reading.Type,
+                Value = window.Average(),
+                Unit = reading.Unit,
+                Timestamp = reading.Timestamp,
+                Alerts = reading.Alerts,
+            },
+        ];
     }
 }

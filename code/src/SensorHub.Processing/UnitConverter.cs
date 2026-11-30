@@ -23,20 +23,23 @@ public sealed class UnitConverter : ITransformation
         _offset = offset;
     }
 
-    public SensorReading Apply(SensorReading reading)
+    public IReadOnlyList<SensorReading> Apply(SensorReading reading)
     {
         if (reading.Type != _sensorType
             || !string.Equals(reading.Unit, _fromUnit, StringComparison.OrdinalIgnoreCase))
-            return reading;
+            return [reading];
 
-        return new SensorReading
-        {
-            SensorId = reading.SensorId,
-            Type = reading.Type,
-            Value = reading.Value * _factor + _offset,
-            Unit = _toUnit,
-            Timestamp = reading.Timestamp,
-            Alerts = reading.Alerts,
-        };
+        return
+        [
+            new SensorReading
+            {
+                SensorId = reading.SensorId,
+                Type = reading.Type,
+                Value = reading.Value * _factor + _offset,
+                Unit = _toUnit,
+                Timestamp = reading.Timestamp,
+                Alerts = reading.Alerts,
+            },
+        ];
     }
 }

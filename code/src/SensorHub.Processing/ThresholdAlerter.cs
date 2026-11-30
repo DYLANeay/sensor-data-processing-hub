@@ -25,9 +25,9 @@ public sealed class ThresholdAlerter : ITransformation
         _criticalThreshold = criticalThreshold;
     }
 
-    public SensorReading Apply(SensorReading reading)
+    public IReadOnlyList<SensorReading> Apply(SensorReading reading)
     {
-        if (reading.Type != _sensorType) return reading;
+        if (reading.Type != _sensorType) return [reading];
 
         if (reading.Value > _criticalThreshold)
         {
@@ -38,7 +38,7 @@ public sealed class ThresholdAlerter : ITransformation
             reading.Alerts.Add(MakeAlert(AlertSeverity.Warning, _warningThreshold));
         }
 
-        return reading;
+        return [reading];
 
         // Invariant culture so "25.5" never becomes "25,5" on a Norwegian machine.
         Alert MakeAlert(AlertSeverity severity, double threshold)

@@ -20,7 +20,7 @@ public class ProcessingTests
     [Fact]
     public void UnitConverter_ConvertsMatchingTypeAndUnit()
     {
-        var result = new UnitConverter(SensorType.Temperature, "C", "F", 1.8, 32).Apply(Reading(100));
+        var result = new UnitConverter(SensorType.Temperature, "C", "F", 1.8, 32).Apply(Reading(100)).Single();
 
         Assert.Equal(212, result.Value, precision: 6);
         Assert.Equal("F", result.Unit);
@@ -37,10 +37,10 @@ public class ProcessingTests
         // A CO2 reading in ppm passes through even though a Temperature C->F
         // converter is configured, and so does a Temperature in another unit.
         var co2 = Reading(610, "ppm", SensorType.CO2);
-        Assert.Same(co2, converter.Apply(co2));
+        Assert.Same(co2, converter.Apply(co2).Single());
 
         var kelvin = Reading(294.15, "K");
-        Assert.Same(kelvin, converter.Apply(kelvin));
+        Assert.Same(kelvin, converter.Apply(kelvin).Single());
     }
 
     [Fact]
@@ -48,11 +48,11 @@ public class ProcessingTests
     {
         var smoother = new MovingAverageSmoother(windowSize: 2);
 
-        Assert.Equal(10, smoother.Apply(Reading(10)).Value);
-        Assert.Equal(15, smoother.Apply(Reading(20)).Value);
+        Assert.Equal(10, smoother.Apply(Reading(10)).Single().Value);
+        Assert.Equal(15, smoother.Apply(Reading(20)).Single().Value);
         // A different sensor gets its own window and does not disturb room-a.
-        Assert.Equal(100, smoother.Apply(Reading(100, sensorId: "room-b")).Value);
-        Assert.Equal(25, smoother.Apply(Reading(30)).Value); // (20 + 30) / 2, 10 dropped
+        Assert.Equal(100, smoother.Apply(Reading(100, sensorId: "room-b")).Single().Value);
+        Assert.Equal(25, smoother.Apply(Reading(30)).Single().Value); // (20 + 30) / 2, 10 dropped
     }
 
     [Fact]
@@ -61,7 +61,7 @@ public class ProcessingTests
         var input = Reading(21);
         input.Alerts.Add(new Alert { Severity = AlertSeverity.Warning, Message = "already there" });
 
-        var result = new MovingAverageSmoother(3).Apply(input);
+        var result = new MovingAverageSmoother(3).Apply(input).Single();
 
         Assert.NotSame(input, result);
         Assert.Equal(21, result.Value);
@@ -89,7 +89,7 @@ public class ProcessingTests
         var alerter = new ThresholdAlerter(SensorType.CO2, warningThreshold: 400, criticalThreshold: 1000);
         var reading = Reading(value, "ppm", SensorType.CO2);
 
-        var result = alerter.Apply(reading);
+        var result = alerter.Apply(reading).Single();
 
         Assert.Same(reading, result); // reading passes through unchanged
         Assert.Equal(value, result.Value);
@@ -111,7 +111,7 @@ public class ProcessingTests
         var alerter = new ThresholdAlerter(SensorType.CO2, warningThreshold: 400, criticalThreshold: 1000);
         var reading = Reading(5000, "C", SensorType.Temperature); // way above any CO2 threshold
 
-        var result = alerter.Apply(reading);
+        var result = alerter.Apply(reading).Single();
 
         Assert.Same(reading, result);
         Assert.Empty(reading.Alerts);
@@ -145,7 +145,7 @@ public class ProcessingTests
         chain.Add(new UnitConverter(SensorType.Temperature, "C", "F", 1.8, 32));
         chain.Add(new ThresholdAlerter(SensorType.Temperature, warningThreshold: 80, criticalThreshold: 90));
 
-        var reading = chain.Apply(Reading(30));
+        var reading = chain.Apply(Reading(30)).Single();
 
         Assert.Equal(86, reading.Value, precision: 6);
         Assert.Equal("F", reading.Unit);
@@ -157,9 +157,29 @@ public class ProcessingTests
     public void Chain_WithNoStepsReturnsReadingUnchanged()
     {
         var input = Reading(21);
-        var reading = new TransformationChain().Apply(input);
+        var reading = new TransformationChain().Apply(input).Single();
 
         Assert.Same(input, reading);
         Assert.Empty(reading.Alerts);
+    }
+
+    [Fact]
+    public void Chain_ReadingsAddedByAStepGoThroughTheLaterSteps()
+    {
+        var chain = new TransformationChain();
+        chain.Add(new AddsACopy());
+        chain.Add(new ThresholdAlerter(SensorType.Temperature, warningThreshold: 25, criticalThreshold: 30));
+
+        var readings = chain.Apply(Reading(26));
+
+        Assert.Equal(["room-a", "copy"], readings.Select(r => r.SensorId));
+        Assert.All(readings, r => Assert.Single(r.Alerts));
+    }
+
+    // Keeps the reading and adds a second one, like an aggregator would.
+    private sealed class AddsACopy : ITransformation
+    {
+        public IReadOnlyList<SensorReading> Apply(SensorReading reading) =>
+            [reading, Reading(reading.Value, reading.Unit, reading.Type, sensorId: "copy")];
     }
 }

@@ -10,10 +10,13 @@ public sealed class TransformationChain : ITransformation
     /// <summary>Adds a step at the end of the chain.</summary>
     public void Add(ITransformation step) => _steps.Add(step);
 
-    public SensorReading Apply(SensorReading reading)
+    /// <summary>Each step is applied to every reading the previous step
+    /// returned, so readings added by a step also go through the later steps.</summary>
+    public IReadOnlyList<SensorReading> Apply(SensorReading reading)
     {
+        IReadOnlyList<SensorReading> readings = [reading];
         foreach (var step in _steps)
-            reading = step.Apply(reading);
-        return reading;
+            readings = readings.SelectMany(step.Apply).ToList();
+        return readings;
     }
 }

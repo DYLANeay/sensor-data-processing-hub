@@ -148,7 +148,7 @@ public class ConfigurationTests : IDisposable
             Entry("threshold", ("sensorType", "Temperature"), ("warningThreshold", "80.6"), ("criticalThreshold", "90")),
         ]);
 
-        var result = chain.Apply(Reading(30));
+        var result = chain.Apply(Reading(30)).Single();
 
         Assert.Equal(86, result.Value, precision: 6);
         Assert.Equal("F", result.Unit);
@@ -161,7 +161,7 @@ public class ConfigurationTests : IDisposable
         var converter = new TransformationFactory().Create(Entry("unitConverter",
             ("sensorType", "CO2"), ("fromUnit", "ppm"), ("toUnit", "%"), ("factor", "0.0001")));
 
-        Assert.Equal(0.05, converter.Apply(Reading(500, SensorType.CO2, "ppm")).Value, precision: 9);
+        Assert.Equal(0.05, converter.Apply(Reading(500, SensorType.CO2, "ppm")).Single().Value, precision: 9);
     }
 
     [Fact]
