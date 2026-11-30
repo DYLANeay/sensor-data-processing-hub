@@ -5,7 +5,7 @@ Reads environmental sensor readings (temperature, CO₂, humidity) from several 
 ```
 sources (CSV file, random generator)
    → transformation chain (unit conversion → smoothing → threshold alerts)
-   → sinks (console dashboard, hub.log)
+   → sinks (console dashboard, hub.log, Discord webhook)
 ```
 
 ## Requirements
@@ -50,8 +50,9 @@ Setting values are written **as text**: `"factor": "1.8"`, not `1.8`. Type names
 | Transformation | `threshold` | `sensorType`, `warningThreshold`, `criticalThreshold` (alert above each) |
 | Sink | `console` | none |
 | Sink | `logFile` | `path` |
+| Sink | `discord` | `webhookUrl` |
 
-`sensorType` is one of `Temperature`, `CO2`, `Humidity`.
+`sensorType` is one of `Temperature`, `CO2`, `Humidity`. The `discord` sink is a mock: it prints the request it would send instead of doing a real HTTP call.
 
 **Order matters:** thresholds are compared to the value at that point of the chain. In the default config the temperature is converted to Fahrenheit first, so its thresholds are in °F (80.6 °F = 27 °C).
 

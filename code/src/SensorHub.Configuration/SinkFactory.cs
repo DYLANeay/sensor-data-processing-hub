@@ -11,6 +11,7 @@ public sealed class SinkFactory
         {
             "console" => new ConsoleDashboardSink(),
             "logfile" => new LogFileSink(GetString(config, "path")),
-            _ => throw UnknownType(config, "sink", "console", "logFile"),
+            "discord" => new DiscordWebhookSink(GetString(config, "webhookUrl")),
+            _ => throw UnknownType(config, "sink", "console", "logFile", "discord"),
         };
 }

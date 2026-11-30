@@ -30,6 +30,7 @@
 
   "sinks": [
     { "type": "console" },
-    { "type": "logFile", "settings": { "path": "hub.log" } }
+    { "type": "logFile", "settings": { "path": "hub.log" } },
+    { "type": "discord", "settings": { "webhookUrl": "https://discord.com/api/webhooks/000000000/mock-placeholder" } }
   ]
 }

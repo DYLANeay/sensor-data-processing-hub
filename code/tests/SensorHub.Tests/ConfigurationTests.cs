@@ -199,6 +199,20 @@ public class ConfigurationTests : IDisposable
         Assert.Throws<InvalidOperationException>(() => new SinkFactory().Create(Entry("database")));
     }
 
+    [Fact]
+    public void SinkFactory_CreatesDiscordSink()
+    {
+        Assert.IsType<DiscordWebhookSink>(new SinkFactory().Create(Entry("discord",
+            ("webhookUrl", "https://discord.com/api/webhooks/000000000/mock-placeholder"))));
+    }
+
+    [Fact]
+    public void SinkFactory_DiscordWithoutWebhookUrlThrows()
+    {
+        Assert.Contains("missing setting 'webhookUrl'",
+            Assert.Throws<InvalidOperationException>(() => new SinkFactory().Create(Entry("discord"))).Message);
+    }
+
     // --- The config.json shipped with the project ---
 
     [Fact]
@@ -212,6 +226,7 @@ public class ConfigurationTests : IDisposable
         Assert.True(config.Sinks.Count >= 2);
         Assert.Contains(config.Sinks, s => s.Type.Equals("console", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(config.Sinks, s => s.Type.Equals("logFile", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(config.Sinks, s => s.Type.Equals("discord", StringComparison.OrdinalIgnoreCase));
 
         // Every CSV the config points to must exist next to it.
         foreach (var csv in config.Sources.Where(s => s.Type == "csv"))
