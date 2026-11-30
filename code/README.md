@@ -4,7 +4,7 @@ Reads environmental sensor readings (temperature, CO₂, humidity) from several 
 
 ```
 sources (CSV file, random generator)
-   → transformation chain (unit conversion → smoothing → threshold alerts)
+   → transformation chain (unit conversion → smoothing → aggregation → threshold alerts)
    → sinks (console dashboard, hub.log, Discord webhook)
 ```
 
@@ -47,6 +47,7 @@ Setting values are written **as text**: `"factor": "1.8"`, not `1.8`. Type names
 | Source | `random` | `sensorId`, `sensorType`, `unit`, `minValue`, `maxValue`, `count` |
 | Transformation | `unitConverter` | `sensorType`, `fromUnit`, `toUnit`, `factor`, `offset` (optional, default 0): `new = value × factor + offset` |
 | Transformation | `movingAverage` | `windowSize` (average of the last N values per sensor and type) |
+| Transformation | `aggregator` | `sensorType`, `sensorId`: adds a reading `sensorId` with the average of the latest value of every sensor of that type, next to each sensor's own reading |
 | Transformation | `threshold` | `sensorType`, `warningThreshold`, `criticalThreshold` (alert above each; can be changed while the hub runs, see below) |
 | Sink | `console` | none |
 | Sink | `logFile` | `path` |
@@ -79,7 +80,7 @@ Sources are read **round-robin**: one reading from each source in turn, so every
 |---|---|
 | `SensorHub.Core` | Shared data: `SensorReading`, `Alert`, `SensorType`, `AlertSeverity` |
 | `SensorHub.Ingestion` | `ISensorSource`, `CsvSensorSource`, `RandomSensorSource` |
-| `SensorHub.Processing` | `ITransformation`, `UnitConverter`, `MovingAverageSmoother`, `ThresholdAlerter`, `TransformationChain` |
+| `SensorHub.Processing` | `ITransformation`, `UnitConverter`, `MovingAverageSmoother`, `SensorAggregator`, `ThresholdAlerter`, `TransformationChain` |
 | `SensorHub.Output` | `IOutputSink`, `ConsoleDashboardSink`, `LogFileSink` |
 | `SensorHub.Configuration` | `ConfigLoader`, `HubConfig`, `ComponentConfig`, `SourceFactory`, `TransformationFactory`, `SinkFactory`, `ThresholdReloader` (applies saved threshold values while the hub runs) |
 | `SensorHub.Application` | `Program` (entry point), `Hub` (processing loop) |

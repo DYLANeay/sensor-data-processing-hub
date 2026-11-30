@@ -18,6 +18,7 @@
       "settings": { "sensorType": "Temperature", "fromUnit": "C", "toUnit": "F", "factor": "1.8", "offset": "32" }
     },
     { "type": "movingAverage", "settings": { "windowSize": "3" } },
+    { "type": "aggregator", "settings": { "sensorType": "Temperature", "sensorId": "all-rooms" } },
     {
       "type": "threshold",
       "settings": { "sensorType": "Temperature", "warningThreshold": "80.6", "criticalThreshold": "84.2" }

@@ -165,6 +165,13 @@ public class ConfigurationTests : IDisposable
     }
 
     [Fact]
+    public void TransformationFactory_CreatesAggregator()
+    {
+        Assert.IsType<SensorAggregator>(new TransformationFactory().Create(Entry("aggregator",
+            ("sensorType", "Temperature"), ("sensorId", "all-rooms"))));
+    }
+
+    [Fact]
     public void TransformationFactory_CreatesSmoother()
     {
         Assert.IsType<MovingAverageSmoother>(new TransformationFactory().Create(Entry("movingAverage", ("windowSize", "3"))));
