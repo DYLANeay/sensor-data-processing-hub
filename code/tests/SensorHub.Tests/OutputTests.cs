@@ -1,3 +1,4 @@
+using System.Text.Json;
 using SensorHub.Core;
 using SensorHub.Output;
 
@@ -8,6 +9,8 @@ namespace SensorHub.Tests;
 [Collection("Console")]
 public class OutputTests : IDisposable
 {
+    private const string WebhookUrl = "https://discord.com/api/webhooks/000000000/mock-placeholder";
+
     private readonly string _logPath = Path.Combine(Path.GetTempPath(), $"sensorhub-{Guid.NewGuid()}", "hub.log");
 
     public void Dispose()
@@ -64,6 +67,54 @@ public class OutputTests : IDisposable
         sink.Close();
 
         Assert.Throws<ObjectDisposedException>(() => sink.Write(Reading("room-a", SensorType.CO2, 600, "ppm")));
+    }
+
+    [Fact]
+    public void Discord_PostsOneRequestPerAlert()
+    {
+        var output = CaptureConsole(new DiscordWebhookSink(WebhookUrl), sink =>
+            sink.Write(Reading("room-a", SensorType.Temperature, 85, "F", Warning("too hot"), Warning("even hotter"))));
+
+        var lines = Normalize(output).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, lines.Length); // exactly one POST line per alert
+        Assert.All(lines, line =>
+        {
+            Assert.Contains("POST", line);
+            Assert.Contains(WebhookUrl, line);
+        });
+
+        // The payload must be real JSON, not hand-concatenated text: each alert
+        // keeps its own message.
+        string[] expected = ["[Warning] too hot", "[Warning] even hotter"];
+        for (var i = 0; i < lines.Length; i++)
+        {
+            using var document = JsonDocument.Parse(lines[i][lines[i].IndexOf('{')..]);
+            Assert.Equal(expected[i], document.RootElement.GetProperty("content").GetString());
+        }
+    }
+
+    [Fact]
+    public void Discord_NoAlertsSendsNothing()
+    {
+        var output = CaptureConsole(new DiscordWebhookSink(WebhookUrl),
+            sink => sink.Write(Reading("room-a", SensorType.CO2, 610, "ppm")));
+
+        Assert.Empty(output);
+    }
+
+    [Fact]
+    public void Discord_EscapesSpecialCharactersInMessage()
+    {
+        var output = CaptureConsole(new DiscordWebhookSink(WebhookUrl), sink =>
+            sink.Write(Reading("room-a", SensorType.Temperature, 85, "F", Warning("too \"hot\"\nreally"))));
+
+        // The newline is escaped in the JSON, so the printed request stays one line.
+        var lines = Normalize(output).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Single(lines);
+
+        // Parsed back, the message must round-trip with a real newline and quote.
+        using var document = JsonDocument.Parse(lines[0][lines[0].IndexOf('{')..]);
+        Assert.Equal("[Warning] too \"hot\"\nreally", document.RootElement.GetProperty("content").GetString());
     }
 
     [Fact]
@@ -127,14 +178,16 @@ public class OutputTests : IDisposable
     // Console.WriteLine uses "\r\n" on Windows.
     private static string Normalize(string text) => text.Replace("\r\n", "\n");
 
-    private static string CaptureConsole(Action<ConsoleDashboardSink> act)
+    private static string CaptureConsole(Action<IOutputSink> act) =>
+        CaptureConsole(new ConsoleDashboardSink(), act);
+
+    private static string CaptureConsole(IOutputSink sink, Action<IOutputSink> act)
     {
         var original = Console.Out;
         var captured = new StringWriter();
         Console.SetOut(captured);
         try
         {
-            var sink = new ConsoleDashboardSink();
             act(sink);
             sink.Close();
             return captured.ToString();
