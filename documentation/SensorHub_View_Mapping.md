@@ -36,6 +36,7 @@ One row per element of the module view. The **C&C** column says what the element
 | Configuration | `ConfigLoader`, `SourceFactory`, `TransformationFactory`, `SinkFactory` | `startup` | `SensorHub.Configuration.dll` | idem |
 | Configuration | `HubConfig`, `ComponentConfig` | Data held by `startup` while it builds the components (not a component) | `SensorHub.Configuration.dll` | idem |
 | Configuration | `ConfigSettings` (internal helper) | Called by the factories inside `startup` (not a component of its own) | `SensorHub.Configuration.dll` | idem |
+| Configuration | `ThresholdReloader` | `reloader` | `SensorHub.Configuration.dll` | idem |
 | Ingestion | `ISensorSource` «interface» | Connector `ISensorSource` (`hub` → sources) | `SensorHub.Ingestion.dll` | idem |
 | Ingestion | `CsvSensorSource` | `csv` | `SensorHub.Ingestion.dll` | idem |
 | Ingestion | `RandomSensorSource` | `random` | `SensorHub.Ingestion.dll` | idem |
@@ -63,13 +64,13 @@ Each `«use»` dependency of the uses view, the C&C connectors it allows, and th
 
 | Uses view (module → module) | C&C view | Allocation view (`«reference»`) |
 |---|---|---|
-| Application → Configuration | inside `startup`: `Program` calls `ConfigLoader` and the factories (not drawn, same component) | Application → Configuration |
+| Application → Configuration | inside `startup`: `Program` calls `ConfigLoader` and the factories (not drawn, same component); `startup` → `reloader` («create», `Start()`) | Application → Configuration |
 | Application → Ingestion | `hub` → `csv`, `random` (`ISensorSource`) | Application → Ingestion |
 | Application → Processing | `hub` → `chain` (`ITransformation`) | Application → Processing |
 | Application → Output | `hub` → `dashboard`, `log` (`IOutputSink`) | Application → Output |
 | Application → Core | `SensorReading` passed on every call of `hub` | Application → Core |
 | Configuration → Ingestion | the factories create `csv` and `random` at startup (inside `startup`, not drawn) | Configuration → Ingestion |
-| Configuration → Processing | the factories create `chain` and its steps at startup | Configuration → Processing |
+| Configuration → Processing | the factories create `chain` and its steps at startup; `reloader` → `tempAlerter`, `co2Alerter` (`UpdateThresholds()`) while the hub runs | Configuration → Processing |
 | Configuration → Output | the factories create `dashboard` and `log` at startup | Configuration → Output |
 | Configuration → Core | the factories turn the sensor type of `config.json` into a `SensorType` | Configuration → Core |
 | Ingestion → Core | the sources produce `SensorReading` | Ingestion → Core |
@@ -83,7 +84,7 @@ The three columns have the same dependencies. No C&C connector links two compone
 
 | File | Module view | C&C view | Allocation view |
 |---|---|---|---|
-| `config.json` | Read by `ConfigLoader`, parsed into `HubConfig` (Configuration) | `startup` «read» | Artifact on the laptop; its folder is the working folder of the hub |
+| `config.json` | Read by `ConfigLoader`, parsed into `HubConfig` (Configuration); watched by `ThresholdReloader` | `startup` «read», `reloader` «read» (at each save) | Artifact on the laptop; its folder is the working folder of the hub |
 | `data/room-a.csv` | Read by `CsvSensorSource` (Ingestion) | `csv` «read» | Artifact in `data/`, next to `config.json` |
 | `hub.log` | Written by `LogFileSink` (Output) | `log` «write» | Artifact next to `config.json` (path from `config.json`) |
 | Console | Written by `ConsoleDashboardSink` (Output) | `Console` «external», `dashboard` «write» | The terminal where the hub is started |
@@ -112,11 +113,17 @@ The mapping is what makes the modifiability scenarios measurable: a change is lo
 - C&C view: one new component `export` on the existing `IOutputSink` connector of `hub`, and one new file «write». No other connector changes.
 - Allocation view: `SensorHub.Output.dll`, `SensorHub.Configuration.dll` and `SensorHub.Application.dll` are recompiled; Ingestion, Processing and Core are not. One new artifact `export.csv` on the laptop.
 
-**Change the smoothing window or a threshold.**
+**Change a threshold.**
 
 - Module view: nothing.
-- C&C view: same components and connectors, one parameter of `smoother` or of an alerter changes.
-- Allocation view: only `config.json` changes. No assembly is recompiled.
+- C&C view: same components and connectors. `reloader` sees the saved file and calls `UpdateThresholds()` on the alerter: the parameter changes while the hub runs.
+- Allocation view: only `config.json` changes. No assembly is recompiled and the hub is not restarted.
+
+**Change the smoothing window.**
+
+- Module view: nothing.
+- C&C view: same components and connectors, one parameter of `smoother` changes.
+- Allocation view: only `config.json` changes. No assembly is recompiled; the hub is restarted.
 
 **Add a socket feed source.**
 

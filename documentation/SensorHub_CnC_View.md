@@ -9,8 +9,8 @@ In the UML model, the view is the diagram **C&C View - Runtime** in the package 
 ## 1. Overview
 
 - **Style:** call-return with a central mediator. `hub` is the only component that calls the sources, the chain and the sinks; they never call each other. Inside the chain, the steps form a **pipe-and-filter** sequence: the output of one step is the input of the next. The chain realises it by calling the steps one after the other.
-- **Concurrency:** a single thread, the main thread. `startup` builds everything, calls `hub.Run()` and waits until it returns.
-- **Configuration:** all components are created and wired once, at startup, from `config.json`. The diagram shows an example configuration: one CSV source, one random source, four steps and two sinks. The temperature and CO2 alerts are two instances of the same class, `ThresholdAlerter`.
+- **Concurrency:** the processing loop runs in a single thread, the main thread. `startup` builds everything, starts `reloader`, calls `hub.Run()` and waits until it returns. `reloader` reacts to changes of `config.json` on a thread-pool thread; the only thing it touches is the thresholds of the two alerters.
+- **Configuration:** all components are created and wired once, at startup, from `config.json`. Only the threshold values can change afterwards: `reloader` copies them into the running alerters when the file is saved. The diagram shows an example configuration: one CSV source, one random source, four steps and two sinks. The temperature and CO2 alerts are two instances of the same class, `ThresholdAlerter`.
 - **Boundary:** the large `SensorHub` component is the hub process. The components inside it are its runtime parts (`name : Type`). The files and the console are outside: the process only reads or writes them.
 
 ## 2. Element catalog
@@ -29,6 +29,7 @@ In the UML model, the view is the diagram **C&C View - Runtime** in the package 
 | `smoother` | `MovingAverageSmoother` | Moving average per (sensor, type) | provides `ITransformation` |
 | `tempAlerter` | `ThresholdAlerter` | Adds Warning or Critical alerts on temperature (thresholds in °F, after the conversion) | provides `ITransformation` |
 | `co2Alerter` | `ThresholdAlerter` | Adds Warning or Critical alerts on CO2 | provides `ITransformation` |
+| `reloader` | `ThresholdReloader` | Watches `config.json` while the hub runs and copies new threshold values into `tempAlerter` and `co2Alerter` | requires `UpdateThresholds()` of `ThresholdAlerter` |
 | `dashboard` | `ConsoleDashboardSink` | Shows the latest value and alerts per (sensor, type), and the last 5 alerts raised | provides `IOutputSink` |
 | `log` | `LogFileSink` | Appends each processed reading and its alerts to a file | provides `IOutputSink` |
 | `Console` «external» | - | Standard output of the process | - |
@@ -39,7 +40,7 @@ The steps are drawn next to `chain`, not inside it. In the module view, `Transfo
 
 | Artifact | Used by | Content |
 |---|---|---|
-| `config.json` | `startup` (read) | Sources, transformation chain (steps, order, conversions, thresholds), sinks |
+| `config.json` | `startup` (read), `reloader` (read again at each save) | Sources, transformation chain (steps, order, conversions, thresholds), sinks |
 | `data/room-a.csv` | `csv` (read) | `timestamp,sensor_id,type,value,unit` |
 
 The three files are owned by the allocation view (they are deployed next to the executable), which is why the diagram shows them as `Allocation::config.json`, and so on. The C&C view and the allocation view use the same model elements.
@@ -51,6 +52,8 @@ The three files are owned by the allocation view (they are deployed next to the 
 |---|---|---|---|
 | `Run()` «call» | `startup` → `hub` | Synchronous call | Starts the loop. Returns when every source is exhausted |
 | «create» | `startup` → `hub` | Creation (startup only) | `startup` creates `hub` and every component it is wired to |
+| «create», `Start()` «call» | `startup` → `reloader` | Creation and call (startup only) | `startup` creates `reloader` with the chain, starts it before `hub.Run()` and disposes it when `Run()` returns |
+| `UpdateThresholds()` «call» | `reloader` → `tempAlerter`, `co2Alerter` | Synchronous call, from the watcher thread, asynchronous to `hub` | Replaces the warning and critical thresholds of one alerter in one step. The next reading checked by that alerter uses them |
 | `ISensorSource` (assembly) | `hub` → `csv`, `random` | Synchronous call, pull | `hub` asks a source for its next `SensorReading` |
 | `ITransformation` (assembly) | `hub` → `chain` | Synchronous call | `hub` passes a reading and gets the transformed reading back, with its alerts |
 | `ITransformation {1}` to `{4}` (assembly) | `chain` → `converter`, `smoother`, `tempAlerter`, `co2Alerter` | Synchronous call, ordered | `chain` calls each step in config order and passes the result of step n to step n+1 |
@@ -63,9 +66,10 @@ In an assembly connector, the ball is on the side that **provides** the interfac
 
 1. **Startup.** `startup` reads `config.json`. The factories create the sources, the steps (added to `chain` in the configured order) and the sinks. `startup` creates `hub` with them and calls `hub.Run()`.
 2. **Loop.** `hub` repeats: take the next reading from a source, call `chain.Apply(reading)`, then call `Write(reading)` on each sink. `chain.Apply` calls `converter`, `smoother`, `tempAlerter` and `co2Alerter` in turn. Sources are read round-robin: one reading from each source in turn, and a source that is exhausted is dropped from the rotation. After each reading `hub` waits `delayMs` (from `config.json`, 0 = no pause), so the dashboard visibly updates during the demo.
-3. **End.** When every source is exhausted, `hub` calls `Close()` on every sink, so the log file is flushed and closed, and `Run()` returns.
+3. **Live threshold change.** When `config.json` is saved, `reloader` waits until the file has been quiet for 300 ms (editors save in several writes), reads it again and checks it the same way as at startup. If the file is valid and has the same threshold rules (same count, same sensor types, same order), it calls `UpdateThresholds()` on each alerter whose values changed and reports `Thresholds reloaded: ...`. Otherwise no alerter changes and it reports why (invalid file, or rules added, removed or retyped, which need a restart). Reports go to the error output.
+4. **End.** When every source is exhausted, `hub` calls `Close()` on every sink, so the log file is flushed and closed, and `Run()` returns. `startup` then stops `reloader`.
 
-Everything runs in one thread, so the state kept by `smoother` and `dashboard` needs no locking.
+The loop runs in one thread, so the state kept by `smoother` and `dashboard` needs no locking. The only state shared with another thread is the pair of thresholds in each alerter: it is replaced as one immutable object, so a reading is checked against the old pair or the new pair, never a mix.
 
 ## 4. Variability
 
@@ -73,6 +77,7 @@ The configuration file sets, without any code change:
 
 - how many sources there are and of which kind (CSV file, random generator);
 - which steps the chain contains, in which order, with which parameters (conversion factor and offset, window size, thresholds);
+- while the hub runs: the warning and critical thresholds of the existing threshold rules (everything else needs a restart);
 - which sinks are used;
 - the pause after each reading (`delayMs`), for example 0 for a fast run and a few hundred milliseconds for the demo.
 
@@ -85,6 +90,9 @@ The configuration file sets, without any code change:
 | `hub` sees one `ITransformation`, not the steps | Encapsulate (Composite pattern) | `hub` does not change when the number or the order of the steps changes |
 | Example order: convert, then smooth, then alert | Configuration choice | Thresholds are written in the converted unit, and alerting on smoothed values avoids alerts caused by a single noisy reading. Another order only needs a change in `config.json` |
 | Components created from `config.json` at startup | Defer binding (configuration-time binding) | The chain, the conversions and the sinks change by editing the file, without a rebuild |
+| `reloader` watches `config.json` and updates the running alerters | Defer binding (runtime binding) | Thresholds are tuned while watching the data. Without a restart, the smoothing windows, the dashboard and the position in the sources are kept |
+| Only threshold values are live; a changed rule set is rejected | Simplicity, limit the scope of runtime binding | Adding or removing a step at runtime would mean rebuilding the chain while `hub` uses it. Values only need one atomic swap per alerter |
+| A bad file changes no alerter: the whole file is checked before any alerter is updated | Sanity checking (availability tactic, detect faults) | A typo during the demo cannot leave the hub half updated or stop it |
 | One thread, `hub` pulls the readings | Simplicity over concurrency | Deterministic behavior, easy to test and to demo. Stateful steps need no locks |
 
 The single-thread choice has a known cost: a source that blocks (for example a future socket feed waiting for data) stops the whole hub. The alternative is to run each source in its own task and let them fill a queue that `hub` consumes (producer/consumer, the *introduce concurrency* tactic). The interfaces would not change: only `hub` would gain a private queue. This is kept as a modifiability scenario rather than built now.
@@ -117,9 +125,11 @@ Each component is linked to the class it instantiates by a `«trace»` dependenc
 | `csv`, `random` | `CsvSensorSource`, `RandomSensorSource` | Ingestion |
 | `chain`, `converter`, `smoother`, `tempAlerter`, `co2Alerter` | `TransformationChain`, `UnitConverter`, `MovingAverageSmoother`, `ThresholdAlerter` | Processing |
 | `dashboard`, `log` | `ConsoleDashboardSink`, `LogFileSink` | Output |
+| `reloader` | `ThresholdReloader` | Configuration |
+| Connector `UpdateThresholds()` | Operation `ThresholdAlerter.UpdateThresholds()` | Processing |
 | Connectors `ISensorSource`, `ITransformation`, `IOutputSink` | Interfaces of the same name | Ingestion, Processing, Output |
 | Connector `Run()` | Operation `Hub.Run()` | Application |
 | Data on the call connectors (`ISensorSource`, `ITransformation`, `IOutputSink`) | `SensorReading`, `Alert` | Core |
 | `SensorHub` boundary | The whole solution, built as one executable | All (the entry assembly `SensorHub.Application.dll` manifests it, see `SensorHub_Allocation_View.md`) |
 
-Every connector corresponds to a dependency allowed by the uses view: `Application` uses `Ingestion`, `Processing` and `Output` through their interfaces, and `chain` → steps stays inside `Processing`. No connector links two components whose modules are not allowed to use each other.
+Every connector corresponds to a dependency allowed by the uses view: `Application` uses `Ingestion`, `Processing` and `Output` through their interfaces, and `chain` → steps stays inside `Processing`. `reloader` → alerters goes from `Configuration` to `Processing`, which the uses view allows. No connector links two components whose modules are not allowed to use each other.

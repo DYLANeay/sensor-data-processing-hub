@@ -12,6 +12,7 @@ public static class Program
         var configPath = Path.GetFullPath(args.Length > 0 ? args[0] : "config.json");
 
         Hub hub;
+        ThresholdReloader? reloader = null;
         var sinks = new List<IOutputSink>();
         try
         {
@@ -23,6 +24,8 @@ public static class Program
             var sourceFactory = new SourceFactory();
             var sources = config.Sources.Select(sourceFactory.Create).ToList();
             var chain = new TransformationFactory().CreateChain(config.Transformations);
+            // Saving new thresholds in the config file applies them without a restart.
+            reloader = new ThresholdReloader(configPath, chain, message => Console.Error.WriteLine(message));
             var sinkFactory = new SinkFactory();
             foreach (var sinkConfig in config.Sinks)
                 sinks.Add(sinkFactory.Create(sinkConfig));
@@ -32,11 +35,16 @@ public static class Program
         catch (Exception e) when (e is InvalidOperationException or ArgumentException or IOException)
         {
             foreach (var sink in sinks) sink.Close(); // e.g. the log file opened before a later sink failed
+            reloader?.Dispose();
             Console.Error.WriteLine($"Configuration error: {e.Message}");
             Environment.ExitCode = 1;
             return;
         }
 
-        hub.Run();
+        using (reloader)
+        {
+            reloader.Start();
+            hub.Run();
+        }
     }
 }
