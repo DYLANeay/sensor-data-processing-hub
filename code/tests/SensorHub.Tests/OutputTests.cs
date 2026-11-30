@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http;
 using System.Text.Json;
 using SensorHub.Core;
 using SensorHub.Output;
@@ -72,23 +74,18 @@ public class OutputTests : IDisposable
     [Fact]
     public void Discord_PostsOneRequestPerAlert()
     {
-        var output = CaptureConsole(new DiscordWebhookSink(WebhookUrl), sink =>
-            sink.Write(Reading("room-a", SensorType.Temperature, 85, "F", Warning("too hot"), Warning("even hotter"))));
+        var handler = new RecordingHandler();
+        var sink = new DiscordWebhookSink(WebhookUrl, new HttpClient(handler));
+        sink.Write(Reading("room-a", SensorType.Temperature, 85, "F", Warning("too hot"), Warning("even hotter")));
+        sink.Close(); // not owning the client: Close() is safe (ownership is asserted in Discord_CloseDoesNotDisposeInjectedClient)
 
-        var lines = Normalize(output).Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        Assert.Equal(2, lines.Length); // exactly one POST line per alert
-        Assert.All(lines, line =>
-        {
-            Assert.Contains("POST", line);
-            Assert.Contains(WebhookUrl, line);
-        });
-
-        // The payload must be real JSON, not hand-concatenated text: each alert
-        // keeps its own message.
+        Assert.Equal(2, handler.Requests.Count); // exactly one request per alert
         string[] expected = ["[Warning] too hot", "[Warning] even hotter"];
-        for (var i = 0; i < lines.Length; i++)
+        for (var i = 0; i < handler.Requests.Count; i++)
         {
-            using var document = JsonDocument.Parse(lines[i][lines[i].IndexOf('{')..]);
+            Assert.Equal(HttpMethod.Post, handler.Requests[i].Method);
+            Assert.Equal(WebhookUrl, handler.Requests[i].Uri.ToString());
+            using var document = JsonDocument.Parse(handler.Requests[i].Body);
             Assert.Equal(expected[i], document.RootElement.GetProperty("content").GetString());
         }
     }
@@ -96,25 +93,60 @@ public class OutputTests : IDisposable
     [Fact]
     public void Discord_NoAlertsSendsNothing()
     {
-        var output = CaptureConsole(new DiscordWebhookSink(WebhookUrl),
-            sink => sink.Write(Reading("room-a", SensorType.CO2, 610, "ppm")));
+        var handler = new RecordingHandler();
+        var sink = new DiscordWebhookSink(WebhookUrl, new HttpClient(handler));
+        sink.Write(Reading("room-a", SensorType.CO2, 610, "ppm"));
+        sink.Close();
 
-        Assert.Empty(output);
+        Assert.Empty(handler.Requests);
     }
 
     [Fact]
     public void Discord_EscapesSpecialCharactersInMessage()
     {
-        var output = CaptureConsole(new DiscordWebhookSink(WebhookUrl), sink =>
-            sink.Write(Reading("room-a", SensorType.Temperature, 85, "F", Warning("too \"hot\"\nreally"))));
+        var handler = new RecordingHandler();
+        var sink = new DiscordWebhookSink(WebhookUrl, new HttpClient(handler));
+        sink.Write(Reading("room-a", SensorType.Temperature, 85, "F", Warning("too \"hot\"\nreally")));
+        sink.Close();
 
-        // The newline is escaped in the JSON, so the printed request stays one line.
-        var lines = Normalize(output).Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        Assert.Single(lines);
-
+        var request = Assert.Single(handler.Requests);
         // Parsed back, the message must round-trip with a real newline and quote.
-        using var document = JsonDocument.Parse(lines[0][lines[0].IndexOf('{')..]);
+        using var document = JsonDocument.Parse(request.Body);
         Assert.Equal("[Warning] too \"hot\"\nreally", document.RootElement.GetProperty("content").GetString());
+    }
+
+    [Fact]
+    public void Discord_FailedPostDoesNotThrow()
+    {
+        var handler = new RecordingHandler();
+        var sink = new DiscordWebhookSink(WebhookUrl, new HttpClient(handler));
+        var reading = Reading("room-a", SensorType.Temperature, 85, "F", Warning("too hot"));
+
+        // A non-2xx response (Discord answers 429 when rate-limited) is reported once, never thrown.
+        handler.Failure = FailureMode.ServerError;
+        var error = CaptureConsoleError(() => sink.Write(reading));
+        Assert.Single(Normalize(error).Split('\n', StringSplitOptions.RemoveEmptyEntries));
+        Assert.Contains("Discord webhook failed: 500", error);
+
+        // A network-level failure (DNS, timeout, TLS, ...) is reported the same way.
+        handler.Failure = FailureMode.Throw;
+        error = CaptureConsoleError(() => sink.Write(reading));
+        Assert.Single(Normalize(error).Split('\n', StringSplitOptions.RemoveEmptyEntries));
+        Assert.Contains("Discord webhook failed:", error);
+        sink.Close();
+    }
+
+    [Fact]
+    public void Discord_CloseDoesNotDisposeInjectedClient()
+    {
+        var handler = new RecordingHandler();
+        var client = new HttpClient(handler);
+        var sink = new DiscordWebhookSink(WebhookUrl, client);
+        sink.Close();
+
+        // Using the injected client directly must still work; this throws
+        // ObjectDisposedException if Close() wrongly disposed it.
+        using var _ = client.Send(new HttpRequestMessage(HttpMethod.Post, WebhookUrl));
     }
 
     [Fact]
@@ -178,16 +210,14 @@ public class OutputTests : IDisposable
     // Console.WriteLine uses "\r\n" on Windows.
     private static string Normalize(string text) => text.Replace("\r\n", "\n");
 
-    private static string CaptureConsole(Action<IOutputSink> act) =>
-        CaptureConsole(new ConsoleDashboardSink(), act);
-
-    private static string CaptureConsole(IOutputSink sink, Action<IOutputSink> act)
+    private static string CaptureConsole(Action<IOutputSink> act)
     {
         var original = Console.Out;
         var captured = new StringWriter();
         Console.SetOut(captured);
         try
         {
+            var sink = new ConsoleDashboardSink();
             act(sink);
             sink.Close();
             return captured.ToString();
@@ -196,5 +226,52 @@ public class OutputTests : IDisposable
         {
             Console.SetOut(original);
         }
+    }
+
+    // Console.Error is swapped exactly like Console.Out above.
+    private static string CaptureConsoleError(Action act)
+    {
+        var original = Console.Error;
+        var captured = new StringWriter();
+        Console.SetError(captured);
+        try
+        {
+            act();
+            return captured.ToString();
+        }
+        finally
+        {
+            Console.SetError(original);
+        }
+    }
+
+    // Records every request the sink sends; answers 204 No Content (what Discord
+    // really returns), or a failure on demand for the error-path test.
+    private enum FailureMode { None, ServerError, Throw }
+
+    private sealed class RecordingHandler : HttpMessageHandler
+    {
+        public List<(HttpMethod Method, Uri Uri, string Body)> Requests { get; } = [];
+
+        public FailureMode Failure { get; set; }
+
+        // HttpClient.Send (used by the sink) goes through the synchronous Send,
+        // which the base class does not forward to SendAsync by itself.
+        protected override HttpResponseMessage Send(HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            var body = request.Content is null ? "" : request.Content.ReadAsStringAsync(cancellationToken).GetAwaiter().GetResult();
+            Requests.Add((request.Method, request.RequestUri!, body));
+            return Failure switch
+            {
+                FailureMode.Throw => throw new HttpRequestException("connection refused"),
+                FailureMode.ServerError => new HttpResponseMessage(HttpStatusCode.InternalServerError),
+                _ => new HttpResponseMessage(HttpStatusCode.NoContent),
+            };
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(Send(request, cancellationToken));
     }
 }
