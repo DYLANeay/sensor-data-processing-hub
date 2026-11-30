@@ -212,6 +212,58 @@ public class ProcessingTests
     }
 
     [Fact]
+    public void Aggregator_AddsAverageOfLatestValuePerSensor()
+    {
+        var aggregator = new SensorAggregator(SensorType.Temperature, "all-rooms");
+
+        var first = aggregator.Apply(Reading(20));
+        Assert.Equal(20, first[1].Value); // only room-a seen so far
+        aggregator.Apply(Reading(30, sensorId: "sim-01"));
+        var readings = aggregator.Apply(Reading(22)); // room-a's 22 replaces its 20
+
+        Assert.Equal(["room-a", "all-rooms"], readings.Select(r => r.SensorId));
+        Assert.Equal(22, readings[0].Value); // the original passes through
+        Assert.Equal(26, readings[1].Value); // (22 + 30) / 2
+        Assert.Equal(SensorType.Temperature, readings[1].Type);
+        Assert.Equal("C", readings[1].Unit);
+    }
+
+    [Fact]
+    public void Aggregator_LeavesOtherTypesAndItsOwnOutputAlone()
+    {
+        var aggregator = new SensorAggregator(SensorType.Temperature, "all-rooms");
+        var co2 = Reading(610, "ppm", SensorType.CO2);
+        var own = Reading(99, sensorId: "all-rooms");
+
+        Assert.Same(co2, aggregator.Apply(co2).Single());
+        Assert.Same(own, aggregator.Apply(own).Single());
+        Assert.Equal(20, aggregator.Apply(Reading(20))[1].Value); // 99 was not remembered
+    }
+
+    [Fact]
+    public void Aggregator_OnlyAveragesSensorsWithTheSameUnit()
+    {
+        var aggregator = new SensorAggregator(SensorType.Temperature, "all-rooms");
+        aggregator.Apply(Reading(80, "F", sensorId: "sim-01"));
+
+        Assert.Equal(20, aggregator.Apply(Reading(20, "C"))[1].Value);
+    }
+
+    [Fact]
+    public void Aggregator_AverageGetsItsOwnAlertsFromLaterSteps()
+    {
+        var chain = new TransformationChain();
+        chain.Add(new SensorAggregator(SensorType.Temperature, "all-rooms"));
+        chain.Add(new ThresholdAlerter(SensorType.Temperature, warningThreshold: 25, criticalThreshold: 30));
+        chain.Apply(Reading(20, sensorId: "sim-01"));
+
+        var readings = chain.Apply(Reading(31)); // room-a critical, average 25.5 warning
+
+        Assert.Equal(AlertSeverity.Critical, readings[0].Alerts.Single().Severity);
+        Assert.Equal(AlertSeverity.Warning, readings[1].Alerts.Single().Severity);
+    }
+
+    [Fact]
     public void Chain_WithNoStepsReturnsReadingUnchanged()
     {
         var input = Reading(21);

@@ -21,7 +21,10 @@ public sealed class TransformationFactory
                 GetSensorType(config, "sensorType"),
                 GetDouble(config, "warningThreshold"),
                 GetDouble(config, "criticalThreshold")),
-            _ => throw UnknownType(config, "transformation", "unitConverter", "movingAverage", "threshold"),
+            "aggregator" => new SensorAggregator(
+                GetSensorType(config, "sensorType"),
+                GetString(config, "sensorId")),
+            _ => throw UnknownType(config, "transformation", "unitConverter", "movingAverage", "threshold", "aggregator"),
         };
 
     public TransformationChain CreateChain(List<ComponentConfig> configs)
