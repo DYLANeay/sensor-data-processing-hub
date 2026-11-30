@@ -35,10 +35,10 @@ public class HubTests
 
     private sealed class AddOne : ITransformation
     {
-        public SensorReading Apply(SensorReading reading)
+        public IReadOnlyList<SensorReading> Apply(SensorReading reading)
         {
             reading.Value += 1;
-            return reading;
+            return [reading];
         }
     }
 

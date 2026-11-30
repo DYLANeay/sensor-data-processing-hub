@@ -45,9 +45,9 @@ public sealed class Hub
                         continue;
                     }
 
-                    var processed = _chain.Apply(readers[i].Current);
-                    foreach (var sink in _sinks)
-                        sink.Write(processed);
+                    foreach (var processed in _chain.Apply(readers[i].Current))
+                        foreach (var sink in _sinks)
+                            sink.Write(processed);
 
                     if (_delay > TimeSpan.Zero)
                         Thread.Sleep(_delay); // lets the dashboard visibly update during the demo
