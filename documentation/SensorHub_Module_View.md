@@ -113,7 +113,7 @@ The uses view shows which module uses which. A module A uses a module B if A nee
 | Application | Ingestion | `Hub` reads readings through `ISensorSource` |
 | Application | Processing | `Hub` passes readings to the transformation chain |
 | Application | Output | `Hub` sends results to the sinks through `IOutputSink`; `Program` closes the sinks it has already created if a later part of the configuration fails |
-| Application | Core | `Hub` handles `SensorReading` and `Alert` |
+| Application | Core | `Hub` passes the `SensorReading` objects from the sources to the chain and the sinks (typed with `var`, so the type name does not appear in the code) |
 | Configuration | Ingestion | `SourceFactory` creates the concrete sources |
 | Configuration | Processing | `TransformationFactory` creates the transformations and the chain; `ThresholdReloader` updates the thresholds of the running `ThresholdAlerter`s |
 | Configuration | Output | `SinkFactory` creates the concrete sinks |

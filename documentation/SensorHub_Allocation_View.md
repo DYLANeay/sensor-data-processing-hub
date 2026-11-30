@@ -35,8 +35,11 @@ Other files in the source tree:
 |---|---|
 | `code/config.json` | Configuration of the hub (sources, chain, sinks, `delayMs`). Read where it is, not copied by the build. Its Discord webhook URL is a placeholder |
 | `code/config.local.json` | Optional local copy of `config.json` with the real Discord webhook URL, passed as argument. Listed in `.gitignore`, never committed |
-| `code/data/*.csv` | Input data, referenced from `config.json` (`data/room-a.csv`) |
-| `code/SensorHub.sln` | Solution that builds every project |
+| `code/data/*.csv` | Input data. `config.json` uses `data/room-a.csv`; `data/room-b.csv` is a second room that can be added as one more source; `data/sample.csv` is not used by the shipped configuration |
+| `code/tools/generate_sensor_csv.py` | Generates the CSV input files. Not part of the build |
+| `code/SensorHub.sln` | Solution that builds every project, the six modules and the test project |
+| `code/tests/SensorHub.Tests/` | xUnit test project. References the six module projects and is built with them, but it is not a module and is not deployed, so it is not drawn in the allocation diagrams (its six references would only test the code, not change the uses view) |
+| `code/src/SensorHub.Application/Properties/launchSettings.json` | Visual Studio launch profile (working folder `code/`). IDE tooling, not deployed |
 
 In .NET 8 every project, including the entry project, is built into a `.dll`. The build also creates a small launcher next to the entry assembly (`SensorHub.Application.exe` on Windows); it only starts `SensorHub.Application.dll` and is not a separate module.
 
