@@ -40,14 +40,16 @@ One row per element of the module view. The **C&C** column says what the element
 | Ingestion | `ISensorSource` «interface» | Connector `ISensorSource` (`hub` → sources) | `SensorHub.Ingestion.dll` | idem |
 | Ingestion | `CsvSensorSource` | `csv` | `SensorHub.Ingestion.dll` | idem |
 | Ingestion | `RandomSensorSource` | `random` | `SensorHub.Ingestion.dll` | idem |
-| Processing | `ITransformation` «interface» | Connectors `ITransformation` (`hub` → `chain`) and `ITransformation {1..4}` (`chain` → steps) | `SensorHub.Processing.dll` | idem |
+| Processing | `ITransformation` «interface» | Connectors `ITransformation` (`hub` → `chain`) and `ITransformation {1..5}` (`chain` → steps) | `SensorHub.Processing.dll` | idem |
 | Processing | `TransformationChain` | `chain` | `SensorHub.Processing.dll` | idem |
 | Processing | `UnitConverter` | `converter` | `SensorHub.Processing.dll` | idem |
 | Processing | `MovingAverageSmoother` | `smoother` | `SensorHub.Processing.dll` | idem |
-| Processing | `ThresholdAlerter` | `tempAlerter` and `co2Alerter` (two instances) | `SensorHub.Processing.dll` | idem |
+| Processing | `SensorAggregator` | `aggregator` | `SensorHub.Processing.dll` | idem |
+| Processing | `ThresholdAlerter` (with its nested record `Limits`) | `tempAlerter` and `co2Alerter` (two instances); `Limits` is data inside each of them | `SensorHub.Processing.dll` | idem |
 | Output | `IOutputSink` «interface» | Connector `IOutputSink` (`hub` → sinks) | `SensorHub.Output.dll` | idem |
 | Output | `ConsoleDashboardSink` | `dashboard` | `SensorHub.Output.dll` | idem |
 | Output | `LogFileSink` | `log` | `SensorHub.Output.dll` | idem |
+| Output | `DiscordWebhookSink` | `discord` | `SensorHub.Output.dll` | idem; it calls Discord's servers over HTTPS |
 | Core | `SensorReading`, `Alert` | Data carried by the call connectors (not components) | `SensorHub.Core.dll` | idem |
 | Core | `SensorType`, `AlertSeverity` «enumeration» | Values inside the data | `SensorHub.Core.dll` | idem |
 | (all modules) | - | `SensorHub` boundary: the whole process | `SensorHub.Application.dll` loads the five other assemblies | idem |
@@ -67,16 +69,16 @@ Each `«use»` dependency of the uses view, the C&C connectors it allows, and th
 | Application → Configuration | inside `startup`: `Program` calls `ConfigLoader` and the factories (not drawn, same component); `startup` → `reloader` («create», `Start()`) | Application → Configuration |
 | Application → Ingestion | `hub` → `csv`, `random` (`ISensorSource`) | Application → Ingestion |
 | Application → Processing | `hub` → `chain` (`ITransformation`) | Application → Processing |
-| Application → Output | `hub` → `dashboard`, `log` (`IOutputSink`) | Application → Output |
+| Application → Output | `hub` → `dashboard`, `log`, `discord` (`IOutputSink`) | Application → Output |
 | Application → Core | `SensorReading` passed on every call of `hub` | Application → Core |
 | Configuration → Ingestion | the factories create `csv` and `random` at startup (inside `startup`, not drawn) | Configuration → Ingestion |
 | Configuration → Processing | the factories create `chain` and its steps at startup; `reloader` → `tempAlerter`, `co2Alerter` (`UpdateThresholds()`) while the hub runs | Configuration → Processing |
-| Configuration → Output | the factories create `dashboard` and `log` at startup | Configuration → Output |
+| Configuration → Output | the factories create `dashboard`, `log` and `discord` at startup | Configuration → Output |
 | Configuration → Core | the factories turn the sensor type of `config.json` into a `SensorType` | Configuration → Core |
 | Ingestion → Core | the sources produce `SensorReading` | Ingestion → Core |
 | Processing → Core | the steps read and change `SensorReading`, add `Alert` | Processing → Core |
 | Output → Core | the sinks show and write `SensorReading` and `Alert` | Output → Core |
-| (Processing → Processing) | `chain` → `converter`, `smoother`, `tempAlerter`, `co2Alerter` (`ITransformation {1..4}`) | inside `SensorHub.Processing.dll` |
+| (Processing → Processing) | `chain` → `converter`, `smoother`, `aggregator`, `tempAlerter`, `co2Alerter` (`ITransformation {1..5}`) | inside `SensorHub.Processing.dll` |
 
 The three columns have the same dependencies. No C&C connector links two components whose modules may not use each other, and no project reference exists without a `«use»` dependency.
 
@@ -88,16 +90,17 @@ The three columns have the same dependencies. No C&C connector links two compone
 | `data/room-a.csv` | Read by `CsvSensorSource` (Ingestion) | `csv` «read» | Artifact in `data/`, next to `config.json` |
 | `hub.log` | Written by `LogFileSink` (Output) | `log` «write» | Artifact next to `config.json` (path from `config.json`) |
 | Console | Written by `ConsoleDashboardSink` (Output) | `Console` «external», `dashboard` «write» | The terminal where the hub is started |
+| Discord channel (not a file) | Posted to by `DiscordWebhookSink` (Output), URL from `config.json` | `Discord` «external», `discord` → `Discord` (`HTTPS POST` «call») | `Discord` node «external», reached from the laptop by HTTPS (443). The real webhook URL is only in a local, gitignored `config.local.json` |
 
 ## 5. Consistency checks
 
 The mapping was checked by querying the relationships stored in the UML model against five rules:
 
-| # | Rule | Result (20.11.2026) |
+| # | Rule | Result (30.11.2026) |
 |---|---|---|
 | 1 | Each module package is manifested by exactly one assembly | 6 / 6 |
-| 2 | Each C&C component (except the boundary and `Console`) traces to at least one class | 10 / 10 |
-| 3 | Each connector between C&C components is allowed by the uses view (same module, or a `«use»` dependency; for `startup`, one of its modules must be allowed) | 10 / 10 |
+| 2 | Each C&C component (except the boundary and the «external» `Console` and `Discord`) traces to at least one class | 14 / 14 |
+| 3 | Each connector between C&C components is allowed by the uses view (same module, or a `«use»` dependency; for `startup`, one of its modules must be allowed) | 17 / 17 |
 | 4 | The `«reference»` dependencies are exactly the `«use»` dependencies | 12 = 12, identical |
 | 5 | Each deployed assembly is nested in the .NET runtime | 6 / 6 |
 
@@ -112,6 +115,20 @@ The mapping is what makes the modifiability scenarios measurable: a change is lo
 - Module view: one new class `CsvExportSink` in Output, realising `IOutputSink`; one entry in `SinkFactory`. No other module changes.
 - C&C view: one new component `export` on the existing `IOutputSink` connector of `hub`, and one new file «write». No other connector changes.
 - Allocation view: `SensorHub.Output.dll`, `SensorHub.Configuration.dll` and `SensorHub.Application.dll` are recompiled; Ingestion, Processing and Core are not. One new artifact `export.csv` on the laptop.
+
+**Done: the Discord sink (#25, #29).** This scenario was carried out, and the cost matched the prediction above.
+
+- Module view: one new class `DiscordWebhookSink` in Output; one entry `"discord"` in `SinkFactory`. No other class changed.
+- C&C view: one new component `discord` on the `IOutputSink` connector of `hub`, and one new external element `Discord` with an `HTTPS POST «call»` instead of a file.
+- Allocation view: Output, Configuration and Application recompiled. Instead of a new file, a new external node `Discord`, reached by HTTPS.
+
+**Done: the aggregator (#30, #27).** A transformation that adds readings did not fit the old contract (`Apply` returned one reading), so it was done in two steps.
+
+- Module view: first the contract of `ITransformation` changed to return a list. That touched every step and `TransformationChain` (Processing) and one loop in `Hub` (Application), but no behavior. Then one new class `SensorAggregator` and one entry `"aggregator"` in `TransformationFactory`.
+- C&C view: one new step `aggregator` (`ITransformation {3}`); the alerters move to `{4}` and `{5}`. `hub` now writes every reading returned by `chain`.
+- Allocation view: Processing, Configuration and Application recompiled; Ingestion, Output and Core are not. One new entry in `config.json`.
+
+Changing an interface is the expensive case in this architecture: every implementation and every caller is touched. Doing it alone, before the new class, kept each change small and easy to check.
 
 **Change a threshold.**
 

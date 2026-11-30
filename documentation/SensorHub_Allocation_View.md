@@ -33,7 +33,8 @@ Other files in the source tree:
 
 | File | Role |
 |---|---|
-| `code/config.json` | Configuration of the hub (sources, chain, sinks, `delayMs`). Read where it is, not copied by the build |
+| `code/config.json` | Configuration of the hub (sources, chain, sinks, `delayMs`). Read where it is, not copied by the build. Its Discord webhook URL is a placeholder |
+| `code/config.local.json` | Optional local copy of `config.json` with the real Discord webhook URL, passed as argument. Listed in `.gitignore`, never committed |
 | `code/data/*.csv` | Input data, referenced from `config.json` (`data/room-a.csv`) |
 | `code/SensorHub.sln` | Solution that builds every project |
 
@@ -69,8 +70,10 @@ Because a project can only use the types of the projects it references, a forbid
 | `data/room-a.csv` | Artifact | Input data of the CSV source, in `data/` next to `config.json` |
 | `hub.log` | Artifact | Written by the log sink, next to `config.json` (path set in `config.json`) |
 | Terminal | (not drawn) | The console dashboard is shown in the terminal where the hub is started, on the same laptop. It is the `Console` of the C&C view |
+| Discord | Node «external» | Discord's servers, not deployed by us. The hub process posts alerts to the webhook over the Internet. It is the `Discord` of the C&C view |
+| `HTTPS (443)` | Communication path | Between the laptop and Discord. The only network link of the system |
 
-Everything is on one machine: the assemblies in the build output, the data and configuration files in `code/`. **Path rule:** the first program argument is the path of the configuration file; without an argument, `config.json` in the current folder is used. At startup the hub moves to the folder of `config.json`, so every relative path written in it (CSV files, log file) is relative to `config.json`, whatever folder the build output is in.
+Everything we deploy is on one machine: the assemblies in the build output, the data and configuration files in `code/`. The only other node is Discord's service, which the hub calls but does not deploy anything on. **Path rule:** the first program argument is the path of the configuration file; without an argument, `config.json` in the current folder is used. At startup the hub moves to the folder of `config.json`, so every relative path written in it (CSV files, log file) is relative to `config.json`, whatever folder the build output is in.
 
 Running the hub from the `code/` folder (the SDK builds it first):
 
@@ -90,9 +93,10 @@ The response measure of a change is what has to be edited, recompiled and redepl
 | Change a warning or critical threshold | `config.json` (the file the hub was started with) | none | nothing, no restart: applied on the next reading after the file is saved |
 | Change the chain order, a conversion, a window size or the delay, or add or remove a threshold rule | `config.json` (or another file passed as argument) | none | nothing, restart the hub |
 | Use another input file | a CSV file and `config.json` | none | the CSV file, placed in `data/` |
+| Use another Discord channel | the webhook URL in `config.local.json` (the file passed as argument) | none | nothing, restart the hub |
 | Add a transformation (e.g. a median filter) | one class in Processing, one entry in `TransformationFactory`, `config.json` | Processing, Configuration, Application | the build output |
 | Add a source (e.g. a socket feed) | one class in Ingestion, one entry in `SourceFactory`, `config.json` | Ingestion, Configuration, Application | the build output |
-| Add a sink (e.g. CSV export) | one class in Output, one entry in `SinkFactory`, `config.json` | Output, Configuration, Application | the build output |
+| Add a sink (e.g. CSV export; done for Discord) | one class in Output, one entry in `SinkFactory`, `config.json` | Output, Configuration, Application | the build output |
 | Change a shared data type in Core | Core and every module that uses the changed member | all six | the build output |
 
 What the table shows:
@@ -111,7 +115,8 @@ What the table shows:
 | `config.json` watched while the hub runs, threshold values reloaded | Defer binding (runtime binding) | The most tuned setting changes without stopping the demo; the file stays the single place where thresholds are written |
 | Path of `config.json` given as a program argument | Defer binding (startup-time binding) | Several configurations can be kept side by side and chosen at launch, for example one per demo |
 | Relative paths resolved against the folder of `config.json` | - | A configuration and its data files form one self-contained folder: the hub finds them whatever folder it is started from, which avoids "file not found" during the demo |
-| One machine, one process | Simplicity | Nothing to install or connect for the demo. The single node keeps the deployment trivial |
+| One machine, one process | Simplicity | Nothing to install or connect for the demo. The single node keeps the deployment trivial. Discord is an external service, not a node we deploy |
+| Real webhook URL only in a local, gitignored `config.local.json`; the shipped `config.json` keeps a placeholder | Defer binding (startup-time binding); security: keep secrets out of the repository | Anyone with the URL can post to the channel, so it must not be committed. The same build runs with either file |
 
 **Future socket feed.** A socket source would add a second node (a sensor gateway) connected to the laptop over TCP. On the laptop, only `SensorHub.Ingestion.dll` (new source class), `SensorHub.Configuration.dll` (factory entry) and `SensorHub.Application.dll` (recompiled because it references them) change; Processing, Output and Core are unchanged. Because `hub` reads its sources in a single thread, a blocking socket would also require the concurrent variant described in the C&C view. This is a candidate modifiability scenario.
 
@@ -125,6 +130,7 @@ What the table shows:
 | The assemblies are nested in the .NET runtime node, the files in the laptop node | `«deploy»` arrows from each artifact to the node | Nesting is the UML notation for "deployed on". Seven `«deploy»` arrows would only add lines |
 | `config.json`, `data/room-a.csv` and `hub.log` are the same model elements as in the C&C view | Separate artifacts for each view | One element per file, so the two views cannot disagree. In the C&C diagram, they appear as `Allocation::config.json` because they are owned by this view |
 | The entry assembly `SensorHub.Application.dll` `«manifest»` the C&C `SensorHub` component | No link between deployment and C&C | It is the mapping between the two views: running this artifact creates that process |
+| Discord is a node «external», linked to the laptop by a communication path `HTTPS (443)` | Leaving it out, as the terminal is | Unlike the terminal, Discord runs on other machines and is reached over the network. The view must show this dependency on a remote service and the protocol it uses |
 
 ## 7. Mapping to the other views
 
@@ -137,6 +143,7 @@ Summary below. The complete mapping between the three views, and how its consist
 | `SensorHub.Application.dll` (entry assembly) | Application | The `SensorHub` process (`«manifest»`) |
 | `config.json`, `data/room-a.csv`, `hub.log` | Read and written by Configuration, Ingestion, Output | Same elements, `«read»` / `«write»` |
 | Terminal of the laptop | Written by `ConsoleDashboardSink` (Output) | `Console` «external» |
+| `Discord` node «external» | Called by `DiscordWebhookSink` (Output) | `Discord` «external», `HTTPS POST` «call» from `discord` |
 
 ## 8. Status of the code
 
